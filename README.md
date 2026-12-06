@@ -78,6 +78,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build\Build-Exe.ps1
 
 ---
 
+## 📸 لقطات الشاشة / Screenshots
+
+| عربي + English (both) | English only | عربي فقط (ar) |
+|---|---|---|
+| ![واجهة bilingual](screenshots/gui-both.png) | ![واجهة English](screenshots/gui-en.png) | ![واجهة Arabic](screenshots/gui-ar.png) |
+
+> لقطات ملتقطة من النسخة 0.5.0 (Windows 11). 
+> Screenshots captured from v0.5.0 on Windows 11.
+
 ## 📁 هيكل المشروع / Structure
 
 ```
