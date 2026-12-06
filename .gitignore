@@ -1,0 +1,16 @@
+# Runtime data, logs and temp
+Install-WindowsLanguage_Data/
+
+# Build artifacts
+*.exe
+*.ico
+
+# Editor / OS
+.vs/
+.idea/
+*.user
+Thumbs.db
+.DS_Store
+
+# Freebuff workspace metadata
+.freebuff/
