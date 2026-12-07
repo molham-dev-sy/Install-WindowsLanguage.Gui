@@ -36,7 +36,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$GuiVersion = '0.5.0'
+$GuiVersion = '0.6.0'
 
 $ScriptDirectory = Split-Path -Parent $PSCommandPath
 $EnginePath      = Join-Path $ScriptDirectory 'Install-WindowsLanguage.ps1'
@@ -280,6 +280,18 @@ $script:UiStrings = @{
     DryRun         = @('فحص فقط (بلا تغييرات)', 'Dry run (no changes)')
     Reboot         = @('إعادة التشغيل عند الانتهاء', 'Restart when done')
     CleanCache     = @('حذف الحزم المخزّنة', 'Delete cached packages')
+    GroupComponents = @('4) مكوّنات اللغة', '4) Language components')
+    ComponentsNote = @('.esd = ترجمة واجهة Windows (إلزامية). .cab = مكوّنات اختيارية. .appx = ترجمة الإعدادات. إلغاء الاختياري يقلّل الوقت.', '.esd = Windows UI translation (required). .cab = optional features. .appx = Settings translation. Unchecking optional parts saves time.')
+    CompDisplay    = @('حزمة العرض — واجهة Windows (.esd) — إلزامية', 'Display pack — Windows UI (.esd) — required')
+    CompBasic      = @('لوحة المفاتيح والكتابة (.cab)', 'Keyboard and input (.cab)')
+    CompFonts      = @('خطوط إضافية (.cab)', 'Supplemental fonts (.cab)')
+    CompLxp        = @('ترجمة الإعدادات — LXP (.appx)', 'Settings translation — LXP (.appx)')
+    CompHandwriting = @('الكتابة اليدوية (.cab)', 'Handwriting (.cab)')
+    CompOcr        = @('التعرف الضوئي OCR (.cab)', 'Optical character recognition (.cab)')
+    CompSpeech     = @('التعرف على الكلام (.cab)', 'Speech recognition (.cab)')
+    CompTts        = @('النطق TTS (.cab)', 'Text-to-speech (.cab)')
+    PresetRecommended = @('عرض + كتابة (موصى به)', 'Display + input (recommended)')
+    PresetFull     = @('كل المكوّنات', 'All components')
     Note           = @('يشغّل المحرك في عملية منفصلة ويعرض مخرجاته لحظة بلحظة.', 'Runs the engine in a separate process with live output.')
     LogGroup       = @('السجل الحي', 'Live log')
     Stop           = @('إيقاف', 'Stop')
@@ -524,7 +536,8 @@ function Build-EngineArgumentList {
         [switch]$DryRun,
         [switch]$Reboot,
         [switch]$Remove,
-        [switch]$CleanCache
+        [switch]$CleanCache,
+        [string[]]$Components = @()
     )
     $list = @(
         '-NoProfile'
@@ -540,6 +553,7 @@ function Build-EngineArgumentList {
         $list += @('-Source', $SourceKind)
         if ($Display -and $Display -ne 'Keep') { $list += @('-DisplayLanguage', $Display) }
         if ($Reboot) { $list += '-Reboot' }
+        if ($Components -and $Components.Count -gt 0) { $list += @('-Components', ($Components -join ',')) }
         if ($SourceKind -eq 'Local' -and $LocalPath) { $list += @('-SourcePath', ('"{0}"' -f $LocalPath)) }
     }
     if ($DryRun) { $list += '-DryRun' }
@@ -582,6 +596,7 @@ function Update-OperationControls {
     if (-not $script:Running) {
         $script:DisplayCombo.Enabled = -not $remove
         $script:CleanCacheBox.Enabled = $remove
+        if ($script:ComponentGroup) { $script:ComponentGroup.Enabled = -not $remove }
         $script:RebootBox.Enabled = -not $remove
         $script:AutoRadio.Enabled = -not $remove
         $script:UupRadio.Enabled = -not $remove
@@ -595,7 +610,7 @@ function Update-OperationControls {
     $script:HintsLabel.Text = if ($remove) {
         TMsg "الإزالة تحذف حزم اللغة المحددة. لا يمكن إزالة لغة العرض الحالية$suffix." "Removal deletes the selected language packs; the current display language cannot be removed$suffix."
     } else {
-        TMsg 'التثبيت يضيف حزمة اللغة ومكوّناتها.' 'Installation adds the language pack and its components.'
+        TMsg 'التثبيت يضيف حزمة اللغة والمكوّنات المحددة فقط.' 'Installation adds the language pack and only the selected components.'
     }
 }
 
@@ -1073,6 +1088,11 @@ function Start-Engine {
     $selected = $script:DisplayCombo.SelectedItem
     if ($selected -and $selected.Tag) { $display = [string]$selected.Tag }
 
+    $components = @('LanguagePack')
+    foreach ($key in @('BasicInput','Fonts','SettingsTranslation','Handwriting','OCR','Speech','Tts')) {
+        if ($script:ComponentChecks.ContainsKey($key) -and $script:ComponentChecks[$key].Checked) { $components += $key }
+    }
+
     $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
     New-Item -Path $LogRoot -ItemType Directory -Force -ErrorAction SilentlyContinue | Out-Null
     New-Item -Path $TempRoot -ItemType Directory -Force -ErrorAction SilentlyContinue | Out-Null
@@ -1087,7 +1107,7 @@ function Start-Engine {
 
     $argList = Build-EngineArgumentList -LanguageTags $langs -SourceKind $source -LocalPath $localPath `
         -Display $display -DryRun:$script:DryRunBox.Checked -Reboot:($script:RebootBox.Checked -and -not $remove) `
-        -Remove:$remove -CleanCache:$script:CleanCacheBox.Checked
+        -Remove:$remove -CleanCache:$script:CleanCacheBox.Checked -Components $components
 
     $inputPath = ''
     if ($remove) {
@@ -1106,6 +1126,7 @@ function Start-Engine {
         Add-LogText ('    ' + (TJoin 'الوضع' 'Mode') + ': ' + (T 'Uninstall') + '   ·   ' + (T 'CleanCache') + ': ' + $script:CleanCacheBox.Checked)
     } else {
         Add-LogText ('    ' + (TJoin 'المصدر' 'Source') + ': ' + $source + '   ·   ' + (T 'DisplayLbl') + ' ' + $display)
+        Add-LogText ('    ' + (TJoin 'المكوّنات' 'Components') + ': ' + ($components -join ', '))
     }
     Add-LogText "    > powershell.exe $($argList -join ' ')"
     Add-LogText ''
@@ -1137,8 +1158,8 @@ function Start-Engine {
 # ================================================================ بناء الواجهة
 $form = New-Object Windows.Forms.Form
 $form.Text = T 'FormTitle'
-$form.ClientSize = New-Object Drawing.Size(1120, 890)
-$form.MinimumSize = New-Object Drawing.Size(1000, 780)
+$form.ClientSize = New-Object Drawing.Size(1120, 960)
+$form.MinimumSize = New-Object Drawing.Size(1000, 830)
 $form.StartPosition = 'CenterScreen'
 $form.Font = New-Object Drawing.Font('Segoe UI', 9)
 $form.RightToLeft = if ($script:Rtl) { [Windows.Forms.RightToLeft]::Yes } else { [Windows.Forms.RightToLeft]::No }
@@ -1150,11 +1171,12 @@ $script:Form = $form
 $root = New-Object Windows.Forms.TableLayoutPanel
 $root.Dock = 'Fill'
 $root.ColumnCount = 1
-$root.RowCount = 4
+$root.RowCount = 5
 $root.Padding = New-Object Windows.Forms.Padding(14)
 $root.ColumnStyles.Add((New-ColumnStyle 'Percent' 100)) | Out-Null
 $root.RowStyles.Add((New-RowStyle 'Absolute' 62)) | Out-Null
 $root.RowStyles.Add((New-RowStyle 'Absolute' 286)) | Out-Null
+$root.RowStyles.Add((New-RowStyle 'Absolute' 170)) | Out-Null
 $root.RowStyles.Add((New-RowStyle 'Percent' 100)) | Out-Null
 $root.RowStyles.Add((New-RowStyle 'Absolute' 112)) | Out-Null
 
@@ -1466,6 +1488,97 @@ $optionGroup.Controls.Add($optionGrid)
 $optionsRow.Controls.Add($optionGroup, 2, 0)
 $root.Controls.Add($optionsRow, 0, 1)
 
+# -------- مكوّنات اللغة
+$componentGroup = New-Object Windows.Forms.GroupBox
+$componentGroup.Text = T 'GroupComponents'
+$componentGroup.Dock = 'Fill'
+$componentGroup.Padding = New-Object Windows.Forms.Padding(8, 4, 8, 6)
+$componentGroup.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 6)
+$script:ComponentGroup = $componentGroup
+
+$componentGrid = New-Object Windows.Forms.TableLayoutPanel
+$componentGrid.Dock = 'Fill'
+$componentGrid.ColumnCount = 2
+$componentGrid.RowCount = 3
+$componentGrid.ColumnStyles.Add((New-ColumnStyle 'Percent' 100)) | Out-Null
+$componentGrid.ColumnStyles.Add((New-ColumnStyle 'AutoSize' 0)) | Out-Null
+$componentGrid.RowStyles.Add((New-RowStyle 'AutoSize' 0)) | Out-Null
+$componentGrid.RowStyles.Add((New-RowStyle 'AutoSize' 0)) | Out-Null
+$componentGrid.RowStyles.Add((New-RowStyle 'Percent' 100)) | Out-Null
+
+$componentNote = New-Object Windows.Forms.Label
+$componentNote.Text = T 'ComponentsNote'
+$componentNote.ForeColor = [Drawing.Color]::FromArgb(110, 116, 124)
+$componentNote.AutoSize = $true
+$componentNote.MaximumSize = New-Object Drawing.Size(1000, 0)
+$componentNote.Margin = New-Object Windows.Forms.Padding(4, 2, 4, 2)
+$componentGrid.Controls.Add($componentNote, 0, 0)
+$componentGrid.SetColumnSpan($componentNote, 2)
+
+$componentFlow = New-Object Windows.Forms.FlowLayoutPanel
+$componentFlow.AutoSize = $true
+$componentFlow.WrapContents = $true
+$componentFlow.FlowDirection = $script:FlowDir
+$componentFlow.Margin = New-Object Windows.Forms.Padding(0, 2, 0, 0)
+
+$script:ComponentChecks = @{}
+$script:ComponentTip = New-Object Windows.Forms.ToolTip
+$script:ComponentTip.AutoPopDelay = 20000
+
+function Add-ComponentCheck([string]$Key, [string]$LabelKey, [string]$ArTip, [string]$EnTip, [bool]$Checked, [bool]$Required) {
+    $cb = New-Object Windows.Forms.CheckBox
+    $cb.Tag = $Key
+    $cb.Text = T $LabelKey
+    $cb.AutoSize = $true
+    $cb.Checked = $Checked
+    $cb.AutoCheck = -not $Required
+    $cb.Enabled = $true
+    $cb.Margin = New-Object Windows.Forms.Padding(4, 4, 14, 2)
+    $script:ComponentChecks[$Key] = $cb
+    $script:ComponentTip.SetToolTip($cb, (TMsg $ArTip $EnTip))
+    $componentFlow.Controls.Add($cb)
+}
+
+Add-ComponentCheck 'LanguagePack' 'CompDisplay' 'حزمة لغة العرض الأساسية: ترجمة واجهة Windows كلها. إلزامية.' 'Base display language: translates the whole Windows UI. Always required.' $true $true
+Add-ComponentCheck 'BasicInput' 'CompBasic' 'لوحة المفاتيح والكتابة والتصحيح التلقائي لهذه اللغة. مطلوبة للكتابة بها.' 'Keyboard layouts, typing and spellcheck for this language. Needed to type in it.' $true $false
+Add-ComponentCheck 'Fonts' 'CompFonts' 'خطوط إضافية للنصوص غير اللاتينية (مثل العربية). صغيرة وسريعة.' 'Supplemental fonts for non-Latin scripts such as Arabic. Small and quick.' $true $false
+Add-ComponentCheck 'SettingsTranslation' 'CompLxp' 'ترجمة تطبيق الإعدادات والتطبيقات الحديثة (LXP). ليست ضرورية للعرض.' 'Translates Settings and modern apps (LXP). Not required for the display language.' $false $false
+Add-ComponentCheck 'Handwriting' 'CompHandwriting' 'التعرف على الكتابة بالقلم أو اللمس. اختيارية وتضيف وقتًا.' 'Pen and touch handwriting recognition. Optional and adds time.' $false $false
+Add-ComponentCheck 'OCR' 'CompOcr' 'التعرف الضوئي على النص داخل الصور. اختيارية وتضيف وقتًا.' 'Optical character recognition for text in images. Optional and adds time.' $false $false
+Add-ComponentCheck 'Speech' 'CompSpeech' 'التعرف على الكلام باللغة المحددة. اختيارية وتضيف وقتًا.' 'Speech recognition for this language. Optional and adds time.' $false $false
+Add-ComponentCheck 'Tts' 'CompTts' 'أصوات النطق لقارئ الشاشة. اختيارية وتضيف وقتًا.' 'Text-to-speech voices for Narrator. Optional and adds time.' $false $false
+
+$componentGrid.Controls.Add($componentFlow, 0, 1)
+$componentGrid.SetColumnSpan($componentFlow, 2)
+
+$componentButtons = New-Object Windows.Forms.FlowLayoutPanel
+$componentButtons.AutoSize = $true
+$componentButtons.WrapContents = $false
+$componentButtons.FlowDirection = $script:FlowDir
+$componentButtons.Anchor = [Windows.Forms.AnchorStyles]::Top -bor [Windows.Forms.AnchorStyles]::Left
+$componentButtons.Margin = New-Object Windows.Forms.Padding(0, 4, 0, 0)
+
+$script:RecommendedBtn = New-Object Windows.Forms.Button
+$script:RecommendedBtn.Text = T 'PresetRecommended'
+$script:RecommendedBtn.AutoSize = $true
+$script:RecommendedBtn.MinimumSize = New-Object Drawing.Size(0, 26)
+$script:RecommendedBtn.Margin = New-Object Windows.Forms.Padding(4, 0, 6, 0)
+Set-SecondaryButtonStyle $script:RecommendedBtn
+$componentButtons.Controls.Add($script:RecommendedBtn)
+
+$script:FullBtn = New-Object Windows.Forms.Button
+$script:FullBtn.Text = T 'PresetFull'
+$script:FullBtn.AutoSize = $true
+$script:FullBtn.MinimumSize = New-Object Drawing.Size(0, 26)
+$script:FullBtn.Margin = New-Object Windows.Forms.Padding(4, 0, 6, 0)
+Set-SecondaryButtonStyle $script:FullBtn
+$componentButtons.Controls.Add($script:FullBtn)
+
+$componentGrid.Controls.Add($componentButtons, 0, 2)
+$componentGrid.SetColumnSpan($componentButtons, 2)
+$componentGroup.Controls.Add($componentGrid)
+$root.Controls.Add($componentGroup, 0, 2)
+
 # -------- السجل الحي
 $logGroup = New-Object Windows.Forms.GroupBox
 $logGroup.Text = T 'LogGroup'
@@ -1486,7 +1599,7 @@ $script:LogBox.HideSelection = $false
 $script:LogBox.RightToLeft = [Windows.Forms.RightToLeft]::No
 $script:LogBox.ScrollBars = 'Vertical'
 $logGroup.Controls.Add($script:LogBox)
-$root.Controls.Add($logGroup, 0, 2)
+$root.Controls.Add($logGroup, 0, 3)
 
 # -------- الشريط السفلي
 $footer = New-Object Windows.Forms.TableLayoutPanel
@@ -1595,7 +1708,7 @@ $script:Progress.Margin = New-Object Windows.Forms.Padding(0, 2, 0, 4)
 $script:Progress.Percent = 0
 $footer.Controls.Add($script:Progress, 0, 2)
 
-$root.Controls.Add($footer, 0, 3)
+$root.Controls.Add($footer, 0, 4)
 $form.Controls.Add($root)
 
 $script:Timer = New-Object Windows.Forms.Timer
@@ -1604,7 +1717,8 @@ $script:Timer.Interval = 400
 $script:RunControls = @($script:LangChecks, $script:UiLangCombo) + @(
     $script:DisplayCombo, $script:AutoRadio, $script:UupRadio, $script:LocalRadio,
     $script:PathBox, $script:FolderBtn, $script:IsoBtn, $script:DryRunBox, $script:RebootBox,
-    $script:CleanCacheBox, $script:InstallRadio, $script:RemoveRadio, $script:AllBtn, $script:NoneBtn)
+    $script:CleanCacheBox, $script:InstallRadio, $script:RemoveRadio, $script:AllBtn, $script:NoneBtn,
+    $script:ComponentGroup)
 
 # ================================================================ الأحداث
 $script:StartBtn.Add_Click({ Start-Engine })
@@ -1671,6 +1785,19 @@ $script:AllBtn.Add_Click({
 
 $script:NoneBtn.Add_Click({
     foreach ($cb in $script:LangChecks) { $cb.Checked = $false }
+})
+
+$script:RecommendedBtn.Add_Click({
+    foreach ($key in @('LanguagePack','BasicInput','Fonts')) {
+        if ($script:ComponentChecks.ContainsKey($key)) { $script:ComponentChecks[$key].Checked = $true }
+    }
+    foreach ($key in @('SettingsTranslation','Handwriting','OCR','Speech','Tts')) {
+        if ($script:ComponentChecks.ContainsKey($key)) { $script:ComponentChecks[$key].Checked = $false }
+    }
+})
+
+$script:FullBtn.Add_Click({
+    foreach ($cb in $script:ComponentChecks.Values) { if ($cb.Enabled) { $cb.Checked = $true } }
 })
 
 $script:FolderBtn.Add_Click({
@@ -1773,7 +1900,7 @@ if ($SelfTest) {
     Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
 
     $sample = Build-EngineArgumentList -LanguageTags @('ar-SA', 'ru-RU') -SourceKind 'Local' `
-        -LocalPath 'D:\ISO\Win11.iso' -Display 'ar-SA' -DryRun
+        -LocalPath 'D:\ISO\Win11.iso' -Display 'ar-SA' -DryRun -Components @('LanguagePack','BasicInput','Fonts')
     $sampleRemove = Build-EngineArgumentList -LanguageTags @('tr-TR') -Remove -CleanCache -DryRun
 
     $arabic = -join [char[]](0x0639, 0x0631, 0x0628, 0x064A)
@@ -1833,7 +1960,7 @@ if ($SelfTest) {
     New-Item -Path $stubDir -ItemType Directory -Force | Out-Null
     $stub = Join-Path $stubDir 'stub.ps1'
     $stubBody = @'
-param([string[]]$Languages, [string]$DisplayLanguage, [string]$Source, [string]$SourcePath, [switch]$Yes, [switch]$DryRun, [switch]$Reboot)
+param([string[]]$Languages, [string]$DisplayLanguage, [string]$Source, [string]$SourcePath, [switch]$Yes, [switch]$DryRun, [switch]$Reboot, [string]$Components)
 Write-Host "==> stub start"
 Start-Sleep -Milliseconds 200
 Write-Host "[OK] stub output"
@@ -1939,6 +2066,15 @@ exit 3
     $timingGateOk = (-not (Test-ShouldLearn 0 $true)) -and (-not (Test-ShouldLearn 3 $false)) -and
                     (-not (Test-ShouldLearn $null $false)) -and (Test-ShouldLearn 0 $false)
 
+    $componentsOk = ($sample -contains '-Components') -and
+                    (($sample -join ' ') -match 'LanguagePack,BasicInput,Fonts') -and
+                    $script:ComponentChecks['LanguagePack'].Checked -and
+                    (-not $script:ComponentChecks['LanguagePack'].AutoCheck) -and
+                    $script:ComponentChecks['BasicInput'].Checked -and
+                    $script:ComponentChecks['Fonts'].Checked -and
+                    (-not $script:ComponentChecks['Handwriting'].Checked) -and
+                    (-not $script:ComponentChecks['SettingsTranslation'].Checked)
+
     $ok = ($form.Controls.Count -eq 1) -and
           ($script:LangChecks.Count -eq 4) -and
           ($script:LogBox -is [Windows.Forms.RichTextBox]) -and
@@ -1946,7 +2082,7 @@ exit 3
           ($first -eq "part1`npart2`n") -and ($second -eq '') -and ($third -eq "part3`n") -and
           $decodeOk -and $repairOk -and $launcherOk -and $answersOk -and $wiringOk -and
           $uiModeOk -and $enUnitOk -and $arUnitOk -and $bothUnitOk -and $removeUiOk -and $installUiOk -and
-          $elevOk -and $progressOk -and $dlOk -and $removeProgressOk -and $partialOk -and $timingGateOk
+          $elevOk -and $progressOk -and $dlOk -and $removeProgressOk -and $partialOk -and $timingGateOk -and $componentsOk
 
     Write-Host 'GUI SELF-TEST'
     Write-Host "  form controls : $($form.Controls.Count)"
@@ -1971,6 +2107,7 @@ exit 3
     Write-Host "  remove stages : $removeProgressOk"
     Write-Host "  partial state : $partialOk"
     Write-Host "  timing gate   : $timingGateOk"
+    Write-Host "  components    : $componentsOk"
     Write-Host "  install args  : $($sample -join ' ')"
     Write-Host "  remove args   : $($sampleRemove -join ' ')"
     $form.Dispose()

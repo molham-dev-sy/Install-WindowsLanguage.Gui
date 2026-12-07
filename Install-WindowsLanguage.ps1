@@ -56,6 +56,11 @@
 .PARAMETER RepairSource
     Optional local matching repair source (folder or wim:/esd: image reference) for RestoreHealth.
 
+.PARAMETER Components
+    Optional language components to install, comma-separated: LanguagePack, BasicInput,
+    Fonts, SettingsTranslation, Handwriting, OCR, Speech, TextToSpeech.
+    Omit to install all components (the previous behaviour).
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\Install-WindowsLanguage.ps1
 
@@ -85,6 +90,7 @@ param(
     [switch]$LeaveServicesEnabled,
     [switch]$CleanCache,
     [switch]$Reboot,
+    [string[]]$Components = @(),
     [switch]$Resume,
     [switch]$UninstallLanguages
 )
@@ -166,7 +172,7 @@ $ProgressPreference    = 'Continue'
 #  Configuration
 # =====================================================================
 # Versioning: bump PATCH for fixes and MINOR for backward-compatible features.
-$ScriptVersion = '1.4.1'
+$ScriptVersion = '1.5.0'
 
 $Supported = [ordered]@{
     'ar-SA' = 'Arabic'
@@ -178,6 +184,50 @@ $SupportedKeys = @($Supported.Keys)
 
 # Supplemental font Features on Demand per language (Latin/Cyrillic are built in)
 $FontScripts = @{ 'ar-SA' = 'Arab' }
+
+# Selectable components. The display pack is the base and is always installed;
+# everything else can be skipped to shorten the download and servicing time.
+$AllComponents = @('LanguagePack','BasicInput','Fonts','SettingsTranslation','Handwriting','OCR','Speech','TextToSpeech')
+$script:SelectedComponents = @($Components | ForEach-Object { $_ -split ',' } |
+    ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+if ($script:SelectedComponents.Count -eq 0) { $script:SelectedComponents = @($AllComponents) }
+if ($script:SelectedComponents -notcontains 'LanguagePack') {
+    $script:SelectedComponents = @('LanguagePack') + $script:SelectedComponents
+}
+
+function Test-Component([string]$Name) {
+    return ($script:SelectedComponents -contains $Name)
+}
+
+function Get-CapabilityComponent([string]$Name) {
+    if ($Name -like 'Language.Fonts.*')       { return 'Fonts' }
+    if ($Name -like 'Language.Basic~*')        { return 'BasicInput' }
+    if ($Name -like 'Language.Handwriting~*')  { return 'Handwriting' }
+    if ($Name -like 'Language.OCR~*')          { return 'OCR' }
+    if ($Name -like 'Language.Speech~*')       { return 'Speech' }
+    if ($Name -like 'Language.TextToSpeech~*') { return 'TextToSpeech' }
+    return 'LanguagePack'
+}
+
+function Get-PackageComponent([string]$Name) {
+    if ($Name -match '(?i)Client-Language-?Pack')          { return 'LanguagePack' }
+    if ($Name -match '(?i)LanguageFeatures-Basic-')        { return 'BasicInput' }
+    if ($Name -match '(?i)LanguageFeatures-Handwriting-')  { return 'Handwriting' }
+    if ($Name -match '(?i)LanguageFeatures-OCR-')          { return 'OCR' }
+    if ($Name -match '(?i)LanguageFeatures-Speech-')       { return 'Speech' }
+    if ($Name -match '(?i)LanguageFeatures-TextToSpeech-') { return 'TextToSpeech' }
+    if ($Name -match '(?i)LanguageFeatures-Fonts-')        { return 'Fonts' }
+    if ($Name -match '(?i)LanguageExperiencePack')         { return 'SettingsTranslation' }
+    return 'LanguagePack'
+}
+
+function Test-ComponentSelectedForCapability([string]$Name) {
+    return (Test-Component (Get-CapabilityComponent $Name))
+}
+
+function Test-ComponentSelectedForPackage([string]$Name) {
+    return (Test-Component (Get-PackageComponent $Name))
+}
 
 $UupApi         = 'https://api.uupdump.net'
 $MaxCandidates  = 6
@@ -670,6 +720,7 @@ function Get-MissingCapabilities([string]$Lang, [switch]$RequiredOnly) {
     if ($null -eq $script:CapCache) { Update-CapCache }
     return @($script:CapCache | Where-Object {
         $_.State -ne 'Installed' -and
+        (Test-ComponentSelectedForCapability $_.Name) -and
         -not ($RequiredOnly -and $_.Name -like 'Language.Fonts.*') -and (
             $_.Name -like "Language.*~~~$Lang~*" -or
             ($FontScripts[$Lang] -and $_.Name -like "Language.Fonts.$($FontScripts[$Lang])~*"))
@@ -733,7 +784,7 @@ function Test-LXP([string]$Lang) {
 function Get-LangStatus([string]$Lang) {
     if (-not (Test-LanguagePack $Lang)) { return 'Failed' }
     if (@(Get-MissingCapabilities $Lang -RequiredOnly).Count -gt 0) { return 'Partial' }
-    if (-not (Test-LXP $Lang)) { return 'Partial' }
+    if ((Test-Component 'SettingsTranslation') -and -not (Test-LXP $Lang)) { return 'Partial' }
     return 'Complete'
 }
 
@@ -1067,7 +1118,7 @@ function Select-LangFiles($Files, [string]$Lang) {
         elseif ($n -match "LanguageFeatures-(Basic|Handwriting|OCR|Speech|TextToSpeech)-$lc-") { $kind = 'FOD' }
         elseif ($font -and $n -match "LanguageFeatures-Fonts-$font-")                          { $kind = 'FOD' }
         elseif ($n -match 'LanguageExperiencePack' -and $n -match $lc)                         { $kind = 'LXP' }
-        if ($kind) {
+        if ($kind -and (Test-ComponentSelectedForPackage $n)) {
             [pscustomobject]@{
                 Name = $n; Kind = $kind; Url = $p.Value.url; Sha1 = $p.Value.sha1; Size = [int64]$p.Value.size
             }
@@ -1191,7 +1242,7 @@ function Find-LocalFiles([string]$Lang) {
         elseif ($n -match "(?i)LanguageFeatures-(Basic|Handwriting|OCR|Speech|TextToSpeech)-$lc-") { $kind = 'FOD' }
         elseif ($font -and $n -match "(?i)LanguageFeatures-Fonts-$font-")                   { $kind = 'FOD' }
         elseif ($n -match '(?i)LanguageExperiencePack' -and $n -match $lc)                  { $kind = 'LXP' }
-        if ($kind) {
+        if ($kind -and (Test-ComponentSelectedForPackage $n)) {
             $sel += [pscustomobject]@{ Name = $n; Kind = $kind; Path = $f.FullName; Size = [int64]$f.Length }
         }
     }
@@ -1411,7 +1462,7 @@ function Install-ViaWindowsUpdate([string]$Lang) {
     Warn 'Using Windows Update: this provider is slow (10-40 minutes per language) and is only used because -Source WindowsUpdate was requested.'
     if (-not (Get-Service wuauserv -ErrorAction SilentlyContinue)) { Warn 'Windows Update service is missing.'; return $false }
     $needLp  = -not (Test-LanguagePack $Lang)
-    $needLxp = -not (Test-LXP $Lang)
+    $needLxp = (Test-Component 'SettingsTranslation') -and -not (Test-LXP $Lang)
     $hasCmd  = [bool](Get-Command Install-Language -ErrorAction SilentlyContinue)
 
     if ($needLp -or $needLxp) {
@@ -1428,11 +1479,11 @@ function Install-ViaWindowsUpdate([string]$Lang) {
                 if ("$($_.Exception.Message)" -match '0x([0-9A-Fa-f]{8})') { Warn (Get-ErrorHint $Matches[1].ToUpper()) }
             }
             Update-PackageCache
-            if (-not (Test-LXP $Lang)) { $null = Register-LXPForUser $Lang }
+            if ((Test-Component 'SettingsTranslation') -and -not (Test-LXP $Lang)) { $null = Register-LXPForUser $Lang }
         } elseif ($needLp) {
             Warn 'Install-Language is not available on this build; the Language Pack needs the direct download route.'
             return $false
-        } else {
+        } elseif ($needLxp) {
             if (-not (Register-LXPForUser $Lang)) {
                 Warn "Settings translation missing: install '$($Supported[$Lang]) Local Experience Pack' from Microsoft Store."
             }
@@ -1520,7 +1571,7 @@ function Register-Resume([string[]]$Langs, [string]$Display = 'Keep') {
     if ($PSCommandPath -ne $dst) { Copy-Item -Path $PSCommandPath -Destination $dst -Force }
 
     $user   = "$env:USERDOMAIN\$env:USERNAME"
-    $arg    = "-NoProfile -ExecutionPolicy Bypass -File `"$dst`" -Languages $($Langs -join ',') -DisplayLanguage $Display -Source $Source -Yes -Resume"
+    $arg    = "-NoProfile -ExecutionPolicy Bypass -File `"$dst`" -Languages $($Langs -join ',') -DisplayLanguage $Display -Source $Source -Components $($script:SelectedComponents -join ',') -Yes -Resume"
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
     $trig   = New-ScheduledTaskTrigger -AtLogOn -User $user
     $princ  = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
@@ -1808,6 +1859,7 @@ Write-Host ''
 Write-Host "    Languages : $($Languages -join ', ')"
 Write-Host "    Display   : $(if ($keepDisplay) { 'keep current' } else { $DisplayLanguage })"
 Write-Host "    Source    : $Source$(if ($SourcePath) { " ($SourcePath)" })"
+Write-Host "    Components: $($script:SelectedComponents -join ', ')"
 
 Step 'Preparing services'
 if ($DryRun) { Warn 'Dry run: service preparation skipped.' } else { Enable-RequiredServices }
@@ -1835,7 +1887,7 @@ foreach ($lang in $Languages) {
     $lpInstalled = Test-LanguagePack $lang
     $missingCaps = @(Get-MissingCapabilities $lang -RequiredOnly)
     $allMissing  = @(Get-MissingCapabilities $lang)
-    $lxpOk       = Test-LXP $lang
+    $lxpOk       = (Test-LXP $lang) -or (-not (Test-Component 'SettingsTranslation'))
 
     if ($lpInstalled -and $missingCaps.Count -eq 0 -and $lxpOk) {
         Ok 'Already fully installed. Nothing to download.'
@@ -2179,7 +2231,7 @@ $Languages | ForEach-Object {
     [pscustomobject]@{
         Language          = $lg
         Status            = Get-LangStatus $lg
-        'Settings (LXP)'  = if ($lg -eq 'en-US') { 'built-in' } elseif (Test-LXP $lg) { 'OK' } else { 'MISSING' }
+        'Settings (LXP)'  = if ($lg -eq 'en-US') { 'built-in' } elseif (-not (Test-Component 'SettingsTranslation')) { 'skipped' } elseif (Test-LXP $lg) { 'OK' } else { 'MISSING' }
         MissingFeatures   = if ($req) { $req -join ', ' } else { '-' }
         'Optional missing'= if ($opt) { $opt -join ', ' } else { '-' }
     }

@@ -7,8 +7,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Install-WindowsLanguage")]
 [assembly: AssemblyDescription("Windows language installer (GUI)")]
-[assembly: AssemblyVersion("0.5.0.0")]
-[assembly: AssemblyFileVersion("0.5.0.0")]
+[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyFileVersion("0.6.0.0")]
 
 // مشغّل EXE للواجهة: يضمّن السكربتين، يكتبهما عند الحاجة، ثم يفتح الواجهة
 // دون نافذة كونسول. الملف مستقل تمامًا ويمكن توزيعه وحده.
